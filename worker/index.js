@@ -1,4 +1,4 @@
-import { analyze, canBeat } from '../game-engine.js';
+import { analyze, canBeat, legalPlays, roundScore } from '../game-engine.js';
 const rooms = new Map();
 const ranks = ['3','4','5','6','7','8','9','10','J','Q','K','A','2'];
 const suits = ['♠','♥','♦','♣'];
@@ -7,18 +7,132 @@ const page = `<!doctype html><html lang="zh-CN"><head><meta charset="UTF-8"><met
 :root{font-family:Inter,system-ui,sans-serif;color:#f6f3e9;background:#081c18}*{box-sizing:border-box}body{margin:0;background:radial-gradient(circle at 50% 10%,#1d5b48,#081c18 65%);min-height:100vh}main{max-width:1100px;margin:auto;padding:28px 18px}.top{display:flex;justify-content:space-between;align-items:center}.brand{font-size:38px;font-weight:900;letter-spacing:.12em}.muted{color:#9fbaae}.panel{background:#123c30cc;border:1px solid #4e826b;border-radius:20px;padding:22px;box-shadow:0 16px 45px #0005}.grid{display:grid;grid-template-columns:1.6fr 1fr;gap:18px}.table{min-height:430px;border-radius:24px;background:radial-gradient(circle,#1c7658,#0d432f);padding:18px;display:flex;flex-direction:column;gap:18px}.players{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}.player{border:1px solid #5b9479;border-radius:12px;padding:10px;background:#0a3027}.player.active{outline:2px solid #f3c85b}.hand{display:flex;flex-wrap:wrap;gap:8px;min-height:120px}.card{width:54px;height:78px;background:#faf7ef;color:#10251d;border-radius:10px;border:2px solid #d7ceb8;font-size:20px;font-weight:800;cursor:pointer}.card.red{color:#a73535}.card.sel{transform:translateY(-9px);border-color:#f3c85b;box-shadow:0 8px 16px #0006}.actions{display:flex;gap:10px;flex-wrap:wrap}button,input{font:inherit;border-radius:10px;padding:11px 14px;border:1px solid #6f9c87}button{cursor:pointer;background:#f3c85b;color:#172015;font-weight:800}button.secondary{background:#1b4f40;color:#f6f3e9}button:disabled{opacity:.4;cursor:not-allowed}input{background:#f6f3e9;color:#15251e}.score{font-size:16px;line-height:1.8}.hidden{display:none}.notice{min-height:26px;color:#f3c85b}@media(max-width:800px){.grid{grid-template-columns:1fr}.players{grid-template-columns:repeat(2,1fr)}}
 </style></head><body><main><div class="top"><div><div class="brand">510K</div><div class="muted">四人联机 · 多局累计积分</div></div><div id="roomBadge" class="muted"></div></div><section id="lobby" class="panel" style="margin-top:18px"><h2>选择模式</h2><div class="actions"><button id="solo" class="secondary">单机模式</button><button id="online">联机模式</button></div><h2>加入牌桌</h2><div class="actions"><input id="name" placeholder="你的昵称" maxlength="12"><button id="create">创建房间</button><input id="code" placeholder="房间码" maxlength="6"><button id="join" class="secondary">加入房间</button></div><p class="muted">房主创建房间后，把房间码发给其他玩家。四人到齐后开始第一局。</p></section><section id="game" class="hidden" style="margin-top:18px"><div class="grid"><div class="table"><div id="players" class="players"></div><div id="notice" class="notice"></div><div id="last" class="muted"></div><div id="hand" class="hand"></div><div class="actions"><button id="play">出牌</button><button id="pass" class="secondary">不出</button><button id="start" class="secondary">开始本局</button><button id="next" class="secondary">下一局</button></div></div><aside class="panel"><h3>累计积分</h3><div id="scores" class="score"></div><hr><div class="muted">牌型：单牌、对子、三张、普通5·10·K、同花5·10·K、四张炸弹。能接牌时必须出牌，只有完全接不上才可不出。</div></aside></div></section></main><script>
 let room=null,code='',pid='',mode='online';const $=id=>document.getElementById(id);function show(id,on){$(id).classList.toggle('hidden',!on)}async function api(path,body){const r=await fetch(path,{method:body?'POST':'GET',headers:{'content-type':'application/json'},body:body?JSON.stringify(body):undefined});const d=await r.json();if(!r.ok)throw Error(d.error||'请求失败');return d}
-function render(){if(!room)return;show('lobby',false);show('game',true);$('roomBadge').textContent='房间 '+room.code; $('players').innerHTML=room.players.map(p=>'<div class="player '+(p.seat===room.turnSeat?'active':'')+'"><b>'+p.name+'</b><br><span class="muted">'+(p.finishedRank?'第'+p.finishedRank+'名':(p.seat===room.turnSeat?'行动中':'等待'))+'</span></div>').join('');$('scores').innerHTML=room.players.map(p=>p.name+'：'+p.totalScore+' 分').join('<br>');$('last').textContent=room.lastPlay?'上家出牌：'+room.lastPlay.cards.map(c=>c.rank+c.suit).join(' '):'当前自由出牌';$('notice').textContent=room.phase==='lobby'?'等待四人到齐':room.phase==='roundEnd'?'本局结束，可由房主开始下一局':(room.me.isTurn?'轮到你了':'等待其他玩家');$('hand').innerHTML=(room.me.hand||[]).map(c=>'<button class="card '+(c.suit==='♥'||c.suit==='♦'?'red':'')+'" data-id="'+c.id+'">'+c.rank+'<br>'+c.suit+'</button>').join('');document.querySelectorAll('.card').forEach(b=>b.onclick=()=>b.classList.toggle('sel'));$('pass').disabled=!room.me.canPass;$('play').disabled=!room.me.isTurn;$('start').disabled=!(room.me.isHost&&room.players.length===4&&room.phase==='lobby');$('next').disabled=!(room.me.isHost&&room.phase==='roundEnd')}
+function escapeName(name){const node=document.createElement('span');node.textContent=name;return node.innerHTML}
+function render(){if(!room)return;const selection=new Set(selected());show('lobby',false);show('game',true);$('roomBadge').textContent='房间 '+room.code; $('players').innerHTML=room.players.map(p=>'<div class="player '+(p.seat===room.turnSeat?'active':'')+'"><b>'+escapeName(p.name)+'</b><br><span class="muted">'+(p.finishedRank?'第'+p.finishedRank+'名':(p.seat===room.turnSeat?'行动中':'等待'))+'</span></div>').join('');$('scores').innerHTML=room.players.map(p=>escapeName(p.name)+'：'+p.totalScore+' 分').join('<br>');$('last').textContent=room.lastPlay?'上家出牌：'+room.lastPlay.cards.map(c=>c.rank+c.suit).join(' '):'当前自由出牌';$('notice').textContent=room.phase==='lobby'?'等待四人到齐':room.phase==='roundEnd'?'本局结束，可由房主开始下一局':(room.me.isTurn?'轮到你了':'等待其他玩家');$('hand').innerHTML=(room.me.hand||[]).map(c=>'<button class="card '+(c.suit==='♥'||c.suit==='♦'?'red':'')+'" data-id="'+c.id+'">'+c.rank+'<br>'+c.suit+'</button>').join('');document.querySelectorAll('.card').forEach(b=>{b.classList.toggle('sel',selection.has(b.dataset.id));b.onclick=()=>b.classList.toggle('sel')});$('pass').disabled=!room.me.canPass;$('play').disabled=!room.me.isTurn;$('start').disabled=!(room.me.isHost&&room.players.length===4&&room.phase==='lobby');$('next').disabled=!(room.me.isHost&&room.phase==='roundEnd')}
 async function refresh(){if(!code||!pid)return;try{room=(await api('/api/rooms/'+code+'?playerId='+pid)).room;render()}catch(e){$('notice').textContent=e.message}}function selected(){return [...document.querySelectorAll('.card.sel')].map(x=>x.dataset.id)}async function act(action){try{room=(await api('/api/rooms/'+code+'/action',{playerId:pid,action,cardIds:selected()})).room;render()}catch(e){$('notice').textContent=e.message}}
 $('create').onclick=async()=>{try{const d=await api('/api/rooms',{name:$('name').value.trim()||'玩家'});code=d.room.code;pid=d.playerId;room=d.room;render()}catch(e){alert(e.message)}};$('join').onclick=async()=>{try{const d=await api('/api/rooms/'+$('code').value.trim().toUpperCase()+'/join',{name:$('name').value.trim()||'玩家'});code=d.room.code;pid=d.playerId;room=d.room;render()}catch(e){alert(e.message)}};$('play').onclick=()=>act('play');$('pass').onclick=()=>act('pass');$('start').onclick=()=>act('start');$('next').onclick=()=>act('next');setInterval(refresh,1400);
 </script></body></html>`;
 const ok=(x)=>new Response(JSON.stringify(x),{headers:{'content-type':'application/json; charset=utf-8'}});const err=(m,s=400)=>new Response(JSON.stringify({error:m}),{status:s,headers:{'content-type':'application/json'}});const id=()=>crypto.randomUUID();const code=()=>Math.random().toString(36).slice(2,8).toUpperCase();
 function deck(){return ranks.flatMap(r=>suits.map(s=>({id:r+'-'+s,rank:r,suit:s})))}function shuffle(a){for(let i=a.length-1;i;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a}
-function make(name){return {code:code(),phase:'lobby',round:0,hostId:null,players:[],turnSeat:null,lastPlay:null,passCount:0,finishOrder:[]}}
-function view(r,pid){const me=r.players.find(p=>p.id===pid);return {...r,players:r.players.map(p=>({id:p.id,name:p.name,seat:p.seat,totalScore:p.totalScore,finishedRank:p.finishedRank})),me:{id:me.id,name:me.name,seat:me.seat,hand:me.hand||[],isHost:r.hostId===pid,isTurn:r.turnSeat===me.seat,canPass:r.phase==='playing'&&r.turnSeat===me.seat&&r.lastPlay&&!(me.hand||[]).some(c=>c.rank===r.lastPlay.cards[0].rank)}}}
-async function fetcher(request,env){const u=new URL(request.url);if(u.pathname==='/')return new Response(page,{headers:{'content-type':'text/html;charset=utf-8'}});if(u.pathname==='/api/rooms'&&request.method==='POST'){const b=await request.json(),r=make(b.name);const p={id:id(),name:b.name||'玩家',seat:0,totalScore:0,hand:[]};r.hostId=p.id;r.players=[p];rooms.set(r.code,r);return ok({room:view(r,p.id),playerId:p.id})}const m=u.pathname.match(/^\/api\/rooms\/([A-Z0-9]+)(?:\/(join|action))?$/);if(!m)return err('未找到',404);const r=rooms.get(m[1]);if(!r)return err('房间不存在',404);if(m[2]==='join'){const b=await request.json();if(r.players.length>=4)return err('房间已满');const p={id:id(),name:b.name||'玩家',seat:r.players.length,totalScore:0,hand:[]};r.players.push(p);return ok({room:view(r,p.id),playerId:p.id})}if(!m[2]){const p=u.searchParams.get('playerId');if(!r.players.some(x=>x.id===p))return err('玩家不存在');return ok({room:view(r,p)})}const b=await request.json(),p=r.players.find(x=>x.id===b.playerId);if(!p||r.hostId!==p.id&&b.action==='start')return err('无权操作');if(b.action==='start'||b.action==='next'){r.phase='playing';r.round++;const d=shuffle(deck());r.players.forEach((x,i)=>{x.hand=d.slice(i*13,i*13+13);x.finishedRank=null});r.turnSeat=r.players.findIndex(x=>x.hand.some(c=>c.id==='3-♠'));r.requiredLeadCard='3-♠';r.lastPlay=null;r.finishOrder=[];return ok({room:view(r,p.id)})}if(r.turnSeat!==p.seat)return err('还没轮到你');if(b.action==='pass'){if(r.lastPlay&&p.hand.length){r.turnSeat=(r.turnSeat+1)%4;return ok({room:view(r,p.id)})}return err('当前不能不出')}if(b.action==='play'){const ids=b.cardIds||[];if(!ids.length)return err('请选择牌');if(!r.lastPlay&&r.requiredLeadCard&&!ids.includes(r.requiredLeadCard))return err('首手必须带黑桃三');if(!ids.every(x=>p.hand.some(c=>c.id===x)))return err('牌不属于你');const played=ids.map(x=>p.hand.find(c=>c.id===x));const pattern=analyze(played);if(!pattern)return err('不合法的牌型');if(r.lastPlay?.pattern&&!canBeat(pattern,r.lastPlay.pattern))return err('这组牌接不上上一手');p.hand=p.hand.filter(c=>!ids.includes(c.id));r.lastPlay={cards:played,pattern,seat:p.seat};r.turnSeat=(r.turnSeat+1)%4;if(!p.hand.length){p.finishedRank=(r.finishOrder.push(p.seat));if(r.finishOrder.length===3){r.players.find(x=>!x.finishedRank).finishedRank=4;r.phase='roundEnd';r.players.forEach(x=>x.totalScore+=([0,-25,-25,-50][x.finishedRank-1]));}}return ok({room:view(r,p.id)})}return err('未知操作')}
-export default {fetch:fetcher};
 
+function makePlayer(name, seat) {
+  return { id: id(), seat, name: typeof name === 'string' ? name.trim().slice(0, 40) || '玩家' : '玩家',
+    hand: [], totalScore: 0, captured: 0, finishedRank: null };
+}
 
+function canPass(room, player) {
+  return room.phase === 'playing' && room.turnSeat === player.seat &&
+    !!room.lastPlay && !legalPlays(player.hand, room.lastPlay.pattern).length;
+}
 
+function view(room, player) {
+  const { code, phase, round, turnSeat, lastPlay, players } = room;
+  return { code, phase, round, turnSeat, lastPlay,
+    players: players.map(({ seat, name, totalScore, captured, finishedRank }) =>
+      ({ seat, name, totalScore, captured, finishedRank })),
+    me: { hand: player.hand, isHost: room.hostId === player.id,
+      isTurn: phase === 'playing' && turnSeat === player.seat, canPass: canPass(room, player) }
+  };
+}
 
+function nextSeat(room, seat) {
+  for (let offset = 1; offset <= 4; offset += 1) {
+    const candidate = (seat + offset) % 4;
+    if (!room.players[candidate].finishedRank) return candidate;
+  }
+}
 
+function collect(room) {
+  room.players[room.lastPlay.seat].captured += room.pot;
+  room.pot = 0;
+}
+
+async function fetcher(request) {
+  const url = new URL(request.url);
+  if (url.pathname === '/') return new Response(page, { headers: { 'content-type': 'text/html;charset=utf-8' } });
+  const creating = url.pathname === '/api/rooms';
+  const route = url.pathname.match(/^\/api\/rooms\/([A-Z0-9]+)(?:\/(join|action))?$/);
+  if (!creating && !route) return err('未找到', 404);
+  const room = route && rooms.get(route[1]);
+  if (route && !room) return err('房间不存在', 404);
+  if (room && !route[2] && request.method === 'GET') {
+    const player = room.players.find(p => p.id === url.searchParams.get('playerId'));
+    return player ? ok({ room: view(room, player) }) : err('玩家不存在', 403);
+  }
+  if (request.method !== 'POST' || (!creating && !route[2])) return err('请求方法不支持', 405);
+  const body = await request.json().catch(() => null);
+  if (!body || typeof body !== 'object') return err('请求格式错误');
+  if (creating) {
+    const host = makePlayer(body.name, 0);
+    let roomCode = code();
+    while (!roomCode || rooms.has(roomCode)) roomCode = code();
+    const created = { code: roomCode, phase: 'lobby', round: 0, hostId: host.id,
+      players: [host], turnSeat: null, lastPlay: null };
+    rooms.set(roomCode, created);
+    return ok({ room: view(created, host), playerId: host.id });
+  }
+  if (route[2] === 'join') {
+    if (room.phase !== 'lobby' || room.players.length >= 4) return err('房间已满或已开局');
+    const player = makePlayer(body.name, room.players.length);
+    room.players.push(player);
+    return ok({ room: view(room, player), playerId: player.id });
+  }
+  const current = room.players.find(p => p.id === body.playerId);
+  if (!current) return err('无权操作', 403);
+  if (body.action === 'start' || body.action === 'next') {
+    const phase = body.action === 'start' ? 'lobby' : 'roundEnd';
+    if (room.hostId !== current.id || room.phase !== phase || room.players.length !== 4) return err('当前不能开局');
+    const cards = shuffle(deck());
+    room.players.forEach((p, seat) => {
+      p.hand = cards.slice(seat * 13, seat * 13 + 13);
+      p.finishedRank = null;
+      p.captured = 0;
+    });
+    Object.assign(room, { phase: 'playing', round: room.round + 1, lastPlay: null,
+      pot: 0, passes: 0, finished: 0, requiredLeadCard: '3-♠',
+      turnSeat: room.players.findIndex(p => p.hand.some(card => card.id === '3-♠')) });
+    return ok({ room: view(room, current) });
+  }
+  if (room.phase !== 'playing' || room.turnSeat !== current.seat) return err('还没轮到你');
+  if (body.action === 'pass') {
+    if (!canPass(room, current)) return err('当前必须出牌');
+    room.passes += 1;
+    const leader = room.players[room.lastPlay.seat];
+    const opponents = 4 - room.finished - (leader.finishedRank ? 0 : 1);
+    room.turnSeat = nextSeat(room, current.seat);
+    if (room.passes === opponents) {
+      collect(room);
+      room.turnSeat = leader.finishedRank ? nextSeat(room, leader.seat) : leader.seat;
+      room.lastPlay = null;
+      room.passes = 0;
+    }
+    return ok({ room: view(room, current) });
+  }
+  if (body.action !== 'play') return err('未知操作');
+  const ids = body.cardIds;
+  if (!Array.isArray(ids) || !ids.length || ids.length > 4 || new Set(ids).size !== ids.length) return err('请选择一组不同的牌');
+  const cards = ids.map(id => current.hand.find(card => card.id === id));
+  if (cards.some(card => !card)) return err('牌不属于你');
+  if (room.requiredLeadCard && !ids.includes(room.requiredLeadCard)) return err('首手必须带黑桃三');
+  const pattern = analyze(cards);
+  if (!canBeat(pattern, room.lastPlay?.pattern)) return err('牌型不合法或接不上上一手');
+  current.hand = current.hand.filter(card => !ids.includes(card.id));
+  room.requiredLeadCard = null;
+  room.lastPlay = { cards, pattern, seat: current.seat };
+  room.passes = 0;
+  const points = { '5': 5, '10': 10, K: 10 };
+  room.pot += cards.reduce((total, card) => total + (points[card.rank] || 0), 0);
+  if (!current.hand.length) current.finishedRank = ++room.finished;
+  if (room.finished === 3) {
+    collect(room);
+    room.players.find(p => !p.finishedRank).finishedRank = 4;
+    room.players.forEach(p => { p.totalScore += roundScore(p.finishedRank, p.captured); });
+    room.phase = 'roundEnd';
+    room.turnSeat = null;
+  } else {
+    room.turnSeat = nextSeat(room, current.seat);
+  }
+  return ok({ room: view(room, current) });
+}
+
+export default { fetch: fetcher };
