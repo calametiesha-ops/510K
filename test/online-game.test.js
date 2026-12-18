@@ -79,3 +79,30 @@ test('four seats finish games and score only captured cards', async () => {
   }
   assert.ok(observedPass && observedForcedResponse && observedCapture);
 });
+
+test('solo starts immediately and computers play through to settlement', async () => {
+  const created = await request('', { name: 'Solo', solo: true });
+  let { room } = created;
+  const path = '/' + room.code;
+  assert.equal(room.solo, true);
+  assert.equal(room.phase, 'playing');
+  assert.equal(room.players.length, 4);
+  await request(path + '/join', { name: 'Guest' }, 400);
+  const action = (action, cardIds, status) =>
+    request(path + '/action', { playerId: created.playerId, action, cardIds }, status);
+  for (let turn = 0; room.phase === 'playing'; turn += 1) {
+    assert.ok(turn < 100);
+    assert.equal(room.turnSeat, 0);
+    const play = legalPlays(room.me.hand, room.lastPlay?.pattern).find(candidate =>
+      room.lastPlay || turn || candidate.cards.some(card => card.id === '3-♠'));
+    assert.equal(room.me.canPass, !play);
+    ({ room } = play ? await action('play', play.cards.map(card => card.id)) : await action('pass'));
+  }
+  assert.deepEqual(room.players.map(p => p.finishedRank).sort(), [1, 2, 3, 4]);
+  for (const p of room.players) {
+    assert.equal(p.totalScore, [0, -25, -25, -50][p.finishedRank - 1] + p.captured);
+  }
+  ({ room } = await action('next'));
+  assert.equal(room.round, 2);
+  assert.equal(room.turnSeat, 0);
+});
