@@ -28,9 +28,13 @@ test('bomb tiers and ordinary ranks', () => {
 });
 
 test('four seats finish games and score only captured cards', async () => {
-  const host = await request('', { name: 'Host' });
+  await request('', { name: '  ' }, 400);
+  await request('', { solo: true }, 400);
+  const host = await request('', { name: ' Host ' });
+  assert.equal(host.room.players[0].name, 'Host');
   const path = '/' + host.room.code;
   const ids = [host.playerId];
+  await request(path + '/join', { name: '  ' }, 400);
   const action = (seat, action, cardIds, status) =>
     request(path + '/action', { playerId: ids[seat], action, cardIds }, status);
   await action(0, 'start', [], 400);
@@ -65,6 +69,8 @@ test('four seats finish games and score only captured cards', async () => {
         if (!turn) await action(seat, 'play', [cards[0].id, cards[0].id], 400);
         pot += cards.reduce((sum, card) => sum + ({ '5': 5, '10': 10, K: 10 }[card.rank] || 0), 0);
         ({ room } = await action(seat, 'play', cards.map(card => card.id)));
+        assert.deepEqual(room.players[seat].playedCards, cards);
+        for (const p of state.players) if (p.seat !== seat) assert.deepEqual(room.players[p.seat].playedCards, p.playedCards);
         if (room.phase === 'roundEnd') {
           captured[seat] += pot;
           const last = room.players.find(p => p.finishedRank === 4);
@@ -76,7 +82,11 @@ test('four seats finish games and score only captured cards', async () => {
       } else {
         observedPass = true;
         ({ room } = await action(seat, 'pass'));
-        if (!room.lastPlay) {
+        if (room.lastPlay) {
+          assert.equal(room.players[seat].passed, true);
+          assert.deepEqual(room.players[seat].playedCards, state.players[seat].playedCards);
+        } else {
+          assert.ok(room.players.every(p => !p.playedCards.length && !p.passed));
           captured[state.lastPlay.seat] += pot;
           pot = 0;
         }
@@ -109,7 +119,8 @@ test('four seats finish games and score only captured cards', async () => {
   assert.ok(observedPass && observedForcedResponse && observedCapture && observedRemainingPoints);
 });
 
-test('solo starts immediately and computers play through to settlement', async () => {
+test('solo computers take one turn every three seconds', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const created = await request('', { name: 'Solo', solo: true });
   let { room } = created;
   const path = '/' + room.code;
@@ -119,12 +130,22 @@ test('solo starts immediately and computers play through to settlement', async (
   await request(path + '/join', { name: 'Guest' }, 400);
   const action = (action, cardIds, status) =>
     request(path + '/action', { playerId: created.playerId, action, cardIds }, status);
+  const read = async () => (await request(path + '?playerId=' + created.playerId)).room;
   for (let turn = 0; room.phase === 'playing'; turn += 1) {
-    assert.ok(turn < 100);
+    assert.ok(turn < 200);
+    if (room.turnSeat !== 0) {
+      t.mock.timers.tick(2999);
+      assert.deepEqual(await read(), room);
+      t.mock.timers.tick(1);
+      const next = await read();
+      assert.notEqual(next.turnSeat, room.turnSeat);
+      room = next;
+      continue;
+    }
     assert.equal(room.turnSeat, 0);
     assertSorted(room.me.hand);
     const play = legalPlays(room.me.hand, room.lastPlay?.pattern).find(candidate =>
-      room.lastPlay || turn || candidate.cards.some(card => card.id === '3-♠'));
+      room.lastPlay || room.me.hand.length < 13 || room.players.some(p=>p.playedCards.length) || !room.me.hand.some(c=>c.id==='3-♠') || candidate.cards.some(card => card.id === '3-♠'));
     assert.equal(room.me.canPass, !play);
     ({ room } = play ? await action('play', play.cards.map(card => card.id)) : await action('pass'));
   }
@@ -135,5 +156,6 @@ test('solo starts immediately and computers play through to settlement', async (
   assert.equal(room.players.reduce((sum, p) => sum + p.totalScore, 0), 0);
   ({ room } = await action('next'));
   assert.equal(room.round, 2);
-  assert.equal(room.turnSeat, 0);
+  assert.equal(room.phase, 'playing');
+  assert.ok(room.players.every(p => !p.playedCards.length));
 });
