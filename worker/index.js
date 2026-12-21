@@ -138,7 +138,7 @@ function scheduleComputer(room) {
     const action = play ? { action: 'play', cardIds: play.cards.map(card => card.id) } : { action: 'pass' };
     const response = applyAction(room, computer, action);
     if (response.ok) scheduleComputer(room);
-  }, 2500);
+  }, 500);
   room.computerTimer.unref?.();
 }
 

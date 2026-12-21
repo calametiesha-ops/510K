@@ -119,7 +119,7 @@ test('four seats finish games and score only captured cards', async () => {
   assert.ok(observedPass && observedForcedResponse && observedCapture && observedRemainingPoints);
 });
 
-test('solo computers take one turn every 2.5 seconds', async t => {
+test('solo computers take one turn every 0.5 seconds', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const created = await request('', { name: 'Solo', solo: true });
   let { room } = created;
@@ -134,7 +134,7 @@ test('solo computers take one turn every 2.5 seconds', async t => {
   for (let turn = 0; room.phase === 'playing'; turn += 1) {
     assert.ok(turn < 200);
     if (room.turnSeat !== 0) {
-      t.mock.timers.tick(2499);
+      t.mock.timers.tick(499);
       assert.deepEqual(await read(), room);
       t.mock.timers.tick(1);
       const next = await read();
