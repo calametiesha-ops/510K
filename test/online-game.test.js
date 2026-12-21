@@ -82,6 +82,20 @@ test('four seats finish games and score only captured cards', async () => {
         }
       }
       assert.deepEqual(room.players.map(p => p.captured), captured);
+      assert.equal(room.pendingPoints, room.phase === 'roundEnd' ? 0 : pot);
+      for (const p of room.players) {
+        const live = captured[p.seat] + (p.finishedRank ? [0, -25, -25, -50][p.finishedRank - 1] : 0);
+        assert.equal(p.currentScore, live);
+        if (room.phase === 'playing') assert.equal(p.totalScore, totals[p.seat]);
+      }
+      if (room.phase === 'playing') {
+        const anchor = room.lastPlay || options.length ? seat : state.lastPlay.seat;
+        const candidate = [1, 2, 3, 4].map(offset => (anchor + offset) % 4)
+          .find(next => !room.players[next].finishedRank);
+        const reset = !room.lastPlay && !options.length;
+        const expected = reset && !room.players[anchor].finishedRank ? anchor : candidate;
+        assert.equal(room.turnSeat, expected);
+      }
     }
     observedCapture ||= captured.some(Boolean);
     assert.deepEqual(room.players.map(p => p.finishedRank).sort(), [1, 2, 3, 4]);
