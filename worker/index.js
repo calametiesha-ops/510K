@@ -1,8 +1,6 @@
-import { analyze, canBeat, legalPlays, roundScore, chooseComputerPlay } from '../game-engine.js';
+import { analyze, canBeat, legalPlays, roundScore, chooseComputerPlay, RANKS, VALUE } from '../game-engine.js';
 const rooms = new Map();
-const ranks = ['3','4','5','6','7','8','9','10','J','Q','K','A','2'];
 const suits = ['♠','♥','♦','♣'];
-const value = Object.fromEntries(ranks.map((r,i)=>[r,i]));
 const page = `<!doctype html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>510K 联机牌桌</title><style>
 :root{font-family:Inter,system-ui,sans-serif;color:#f6f3e9;background:#081c18}*{box-sizing:border-box}body{margin:0;background:radial-gradient(circle at 50% 10%,#1d5b48,#081c18 65%);min-height:100vh}main{max-width:1100px;margin:auto;padding:28px 18px}.top{display:flex;justify-content:space-between;align-items:center}.brand{font-size:38px;font-weight:900;letter-spacing:.12em}.muted{color:#9fbaae}.panel{background:#123c30cc;border:1px solid #4e826b;border-radius:20px;padding:22px;box-shadow:0 16px 45px #0005}.grid{display:grid;grid-template-columns:1.6fr 1fr;gap:18px}.table{min-height:430px;border-radius:24px;background:radial-gradient(circle,#1c7658,#0d432f);padding:18px;display:flex;flex-direction:column;gap:18px}.players{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}.player{border:1px solid #5b9479;border-radius:12px;padding:10px;background:#0a3027}.player.active{outline:2px solid #f3c85b}.hand{display:flex;flex-wrap:wrap;gap:8px;min-height:120px}.card{width:54px;height:78px;background:#faf7ef;color:#10251d;border-radius:10px;border:2px solid #d7ceb8;font-size:20px;font-weight:800;cursor:pointer}.card.red{color:#a73535}.card.sel{transform:translateY(-9px);border-color:#f3c85b;box-shadow:0 8px 16px #0006}.actions{display:flex;gap:10px;flex-wrap:wrap}button,input{font:inherit;border-radius:10px;padding:11px 14px;border:1px solid #6f9c87}button{cursor:pointer;background:#f3c85b;color:#172015;font-weight:800}button.secondary{background:#1b4f40;color:#f6f3e9}button:disabled{opacity:.4;cursor:not-allowed}input{background:#f6f3e9;color:#15251e}.score{font-size:16px;line-height:1.8}.hidden{display:none}.notice{min-height:26px;color:#f3c85b}@media(max-width:800px){.grid{grid-template-columns:1fr}.players{grid-template-columns:repeat(2,1fr)}}
 </style></head><body><main><div class="top"><div><div class="brand">510K</div><div class="muted">单机与四人联机 · 多局累计积分</div></div><div id="roomBadge" class="muted"></div></div><section id="lobby" class="panel" style="margin-top:18px"><h2>选择模式</h2><div class="actions"><button id="solo" class="secondary">单机模式</button><button id="online">联机模式</button></div><h2>加入牌桌</h2><div class="actions"><input id="name" placeholder="你的昵称" maxlength="12"><button id="create">创建房间</button><input id="code" placeholder="房间码" maxlength="6"><button id="join" class="secondary">加入房间</button></div><p class="muted">房主创建房间后，把房间码发给其他玩家。四人到齐后开始第一局。</p></section><section id="game" class="hidden" style="margin-top:18px"><div class="grid"><div class="table"><div id="players" class="players"></div><div id="notice" class="notice"></div><div id="last" class="muted"></div><div id="hand" class="hand"></div><div class="actions"><button id="play">出牌</button><button id="pass" class="secondary">不出</button><button id="start" class="secondary">开始本局</button><button id="next" class="secondary">下一局</button></div></div><aside class="panel"><h3>累计积分</h3><div id="scores" class="score"></div><hr><div class="muted">牌型：单牌、对子、三张、普通5·10·K、同花5·10·K、四张炸弹。能接牌时必须出牌，只有完全接不上才可不出。</div></aside></div></section></main><script>
@@ -13,7 +11,7 @@ async function refresh(){if(!code||!pid||room?.solo)return;try{room=(await api('
 $('solo').onclick=()=>createRoom(true);$('create').onclick=()=>createRoom(false);async function createRoom(solo){try{const d=await api('/api/rooms',{solo,name:$('name').value.trim()||'玩家'});code=d.room.code;pid=d.playerId;room=d.room;render()}catch(e){alert(e.message)}}$('join').onclick=async()=>{try{const d=await api('/api/rooms/'+$('code').value.trim().toUpperCase()+'/join',{name:$('name').value.trim()||'玩家'});code=d.room.code;pid=d.playerId;room=d.room;render()}catch(e){alert(e.message)}};$('play').onclick=()=>act('play');$('pass').onclick=()=>act('pass');$('start').onclick=()=>act('start');$('next').onclick=()=>act('next');setInterval(refresh,1400);
 </script></body></html>`;
 const ok=(x)=>new Response(JSON.stringify(x),{headers:{'content-type':'application/json; charset=utf-8'}});const err=(m,s=400)=>new Response(JSON.stringify({error:m}),{status:s,headers:{'content-type':'application/json'}});const id=()=>crypto.randomUUID();const code=()=>Math.random().toString(36).slice(2,8).toUpperCase();
-function deck(){return ranks.flatMap(r=>suits.map(s=>({id:r+'-'+s,rank:r,suit:s})))}function shuffle(a){for(let i=a.length-1;i;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a}
+function deck(){return RANKS.flatMap(r=>suits.map(s=>({id:r+'-'+s,rank:r,suit:s})))}function shuffle(a){for(let i=a.length-1;i;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a}
 
 function makePlayer(name, seat) {
   return { id: id(), seat, name: typeof name === 'string' ? name.trim().slice(0, 40) || '玩家' : '玩家',
@@ -93,7 +91,8 @@ async function fetcher(request) {
 function deal(room) {
   const cards = shuffle(deck());
   room.players.forEach((p, seat) => {
-    p.hand = cards.slice(seat * 13, seat * 13 + 13);
+    p.hand = cards.slice(seat * 13, seat * 13 + 13)
+      .sort((a, b) => VALUE.get(a.rank) - VALUE.get(b.rank) || suits.indexOf(a.suit) - suits.indexOf(b.suit));
     p.finishedRank = null;
     p.captured = 0;
   });

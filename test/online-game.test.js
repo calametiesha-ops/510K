@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import worker from '../worker/index.js';
-import { analyze, canBeat, legalPlays } from '../game-engine.js';
+import { analyze, canBeat, legalPlays, VALUE } from '../game-engine.js';
 
 async function request(path, body, status = 200) {
   const response = await worker.fetch(new Request('http://localhost/api/rooms' + path,
@@ -9,6 +9,11 @@ async function request(path, body, status = 200) {
   const data = await response.json();
   assert.equal(response.status, status, JSON.stringify(data));
   return data;
+}
+
+function assertSorted(hand) {
+  const ranks = hand.map(card => VALUE.get(card.rank));
+  assert.deepEqual(ranks, ranks.slice().sort((a, b) => a - b));
 }
 
 test('bomb tiers and ordinary ranks', () => {
@@ -47,6 +52,7 @@ test('four seats finish games and score only captured cards', async () => {
       assert.ok(turn < 200, 'game must finish');
       const seat = room.turnSeat;
       const state = (await request(path + '?playerId=' + ids[seat])).room;
+      assertSorted(state.me.hand);
       assert.ok(state.players.every(p => !('hand' in p || 'id' in p || 'handCount' in p)));
       const options = legalPlays(state.me.hand, state.lastPlay?.pattern)
         .filter(play => turn || play.cards.some(card => card.id === '3-♠'));
@@ -93,6 +99,7 @@ test('solo starts immediately and computers play through to settlement', async (
   for (let turn = 0; room.phase === 'playing'; turn += 1) {
     assert.ok(turn < 100);
     assert.equal(room.turnSeat, 0);
+    assertSorted(room.me.hand);
     const play = legalPlays(room.me.hand, room.lastPlay?.pattern).find(candidate =>
       room.lastPlay || turn || candidate.cards.some(card => card.id === '3-♠'));
     assert.equal(room.me.canPass, !play);
