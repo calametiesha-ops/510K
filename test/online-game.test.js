@@ -41,6 +41,7 @@ test('four seats finish games and score only captured cards', async () => {
   let observedPass = false;
   let observedForcedResponse = false;
   let observedCapture = false;
+  let observedRemainingPoints = false;
   const totals = [0, 0, 0, 0];
   for (let round = 1; round <= 12; round += 1) {
     let { room } = await action(0, round === 1 ? 'start' : 'next');
@@ -64,7 +65,14 @@ test('four seats finish games and score only captured cards', async () => {
         if (!turn) await action(seat, 'play', [cards[0].id, cards[0].id], 400);
         pot += cards.reduce((sum, card) => sum + ({ '5': 5, '10': 10, K: 10 }[card.rank] || 0), 0);
         ({ room } = await action(seat, 'play', cards.map(card => card.id)));
-        if (room.phase === 'roundEnd') captured[seat] += pot;
+        if (room.phase === 'roundEnd') {
+          captured[seat] += pot;
+          const last = room.players.find(p => p.finishedRank === 4);
+          const finalState = (await request(path + '?playerId=' + ids[last.seat])).room;
+          const remaining = finalState.me.hand.reduce((sum, card) => sum + ({ '5': 5, '10': 10, K: 10 }[card.rank] || 0), 0);
+          observedRemainingPoints ||= remaining > 0;
+          captured[last.seat] += remaining;
+        }
       } else {
         observedPass = true;
         ({ room } = await action(seat, 'pass'));
@@ -81,9 +89,10 @@ test('four seats finish games and score only captured cards', async () => {
       totals[p.seat] += [0, -25, -25, -50][p.finishedRank - 1] + captured[p.seat];
       assert.equal(p.totalScore, totals[p.seat]);
     }
+    assert.equal(room.players.reduce((sum, p) => sum + p.totalScore, 0), 0);
     await action(1, 'next', [], 400);
   }
-  assert.ok(observedPass && observedForcedResponse && observedCapture);
+  assert.ok(observedPass && observedForcedResponse && observedCapture && observedRemainingPoints);
 });
 
 test('solo starts immediately and computers play through to settlement', async () => {
@@ -109,6 +118,7 @@ test('solo starts immediately and computers play through to settlement', async (
   for (const p of room.players) {
     assert.equal(p.totalScore, [0, -25, -25, -50][p.finishedRank - 1] + p.captured);
   }
+  assert.equal(room.players.reduce((sum, p) => sum + p.totalScore, 0), 0);
   ({ room } = await action('next'));
   assert.equal(room.round, 2);
   assert.equal(room.turnSeat, 0);

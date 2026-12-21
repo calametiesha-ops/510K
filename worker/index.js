@@ -40,6 +40,11 @@ function nextSeat(room, seat) {
   }
 }
 
+function countPoints(cards) {
+  const points = { '5': 5, '10': 10, K: 10 };
+  return cards.reduce((total, card) => total + (points[card.rank] || 0), 0);
+}
+
 function collect(room) {
   room.players[room.lastPlay.seat].captured += room.pot;
   room.pot = 0;
@@ -145,12 +150,13 @@ function applyAction(room, current, body) {
   room.requiredLeadCard = null;
   room.lastPlay = { cards, pattern, seat: current.seat };
   room.passes = 0;
-  const points = { '5': 5, '10': 10, K: 10 };
-  room.pot += cards.reduce((total, card) => total + (points[card.rank] || 0), 0);
+  room.pot += countPoints(cards);
   if (!current.hand.length) current.finishedRank = ++room.finished;
   if (room.finished === 3) {
     collect(room);
-    room.players.find(p => !p.finishedRank).finishedRank = 4;
+    const last = room.players.find(p => !p.finishedRank);
+    last.finishedRank = 4;
+    last.captured += countPoints(last.hand);
     room.players.forEach(p => { p.totalScore += roundScore(p.finishedRank, p.captured); });
     room.phase = 'roundEnd';
     room.turnSeat = null;
