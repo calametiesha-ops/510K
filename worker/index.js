@@ -15,7 +15,7 @@ const played=leader?room.lastPlay.cards.map(c=>c.rank+c.suit).join(' '):'';
 $('players').innerHTML=Array.from({length:4},(_,offset)=>{
   const p=playerAt((room.me.seat+offset)%4);
   const label=p?escapeName(p.name):'空位';
-  const status=p?.finishedRank?'第'+p.finishedRank+'名':p&&p.seat===room.turnSeat?(room.solo&&p.seat!==0?'思考中':'行动中'):p?.passed?'不出':'';
+  const status=p?.finishedRank?'第'+p.finishedRank+'名':p&&p.seat===room.turnSeat?'行动中':p?.passed?'不出':'';
   const shown=p?.playedCards.map(c=>c.rank+c.suit).join(' ')||'';
   return '<div class="player seat-'+offset+(p&&p.seat===room.turnSeat?' active':'')+'"><b>'+label+'</b>'+
     (status?'<div class="muted">'+status+'</div>':'')+
@@ -25,8 +25,8 @@ $('players').innerHTML=Array.from({length:4},(_,offset)=>{
   (room.phase==='playing'?'<div class="muted">桌上待收 '+room.pendingPoints+' 分</div>':'')+'</div>';
 $('scores').innerHTML=room.players.map(p=>escapeName(p.name)+'：'+p.totalScore+' 分').join('<br>');
 $('notice').textContent=room.phase==='lobby'?'等待四人到齐':room.phase==='roundEnd'?'本局结束，可由房主开始下一局':(room.me.isTurn?'轮到你了':'等待其他玩家');$('hand').innerHTML=(room.me.hand||[]).map(c=>'<button class="card '+(c.suit==='♥'||c.suit==='♦'?'red':'')+'" data-id="'+c.id+'">'+c.rank+'<br>'+c.suit+'</button>').join('');document.querySelectorAll('.card').forEach(b=>{b.classList.toggle('sel',selection.has(b.dataset.id));b.onclick=()=>b.classList.toggle('sel')});$('pass').disabled=!room.me.canPass;$('play').disabled=!room.me.isTurn;$('start').disabled=!(room.me.isHost&&room.players.length===4&&room.phase==='lobby');$('next').disabled=!(room.me.isHost&&room.phase==='roundEnd')}
-async function refresh(){if(!code||!pid||acting)return;const previous=room;try{const latest=(await api('/api/rooms/'+code+'?playerId='+pid)).room;if(!acting&&room===previous){room=latest;render()}}catch(e){$('notice').textContent=e.message}}function selected(){return [...document.querySelectorAll('.card.sel')].map(x=>x.dataset.id)}async function act(action){if(acting)return;acting=true;try{room=(await api('/api/rooms/'+code+'/action',{playerId:pid,action,cardIds:selected()})).room;render()}catch(e){$('notice').textContent=e.message}finally{acting=false}}
-$('solo').onclick=()=>createRoom(true);$('create').onclick=()=>createRoom(false);async function createRoom(solo){try{const d=await api('/api/rooms',{solo,name:$('name').value.trim()});code=d.room.code;pid=d.playerId;room=d.room;if(solo){clearInterval(refreshTimer);refreshTimer=setInterval(refresh,250)}render()}catch(e){alert(e.message)}}$('join').onclick=async()=>{try{const d=await api('/api/rooms/'+$('code').value.trim().toUpperCase()+'/join',{name:$('name').value.trim()});code=d.room.code;pid=d.playerId;room=d.room;render()}catch(e){alert(e.message)}};$('play').onclick=()=>act('play');$('pass').onclick=()=>act('pass');$('start').onclick=()=>act('start');$('next').onclick=()=>act('next');function updateName(){const empty=!$('name').value.trim();for(const id of ['solo','create','join'])$(id).disabled=empty;show('nameHint',empty)}$('name').addEventListener('input',updateName);updateName();let refreshTimer=setInterval(refresh,750);
+async function refresh(){if(!code||!pid||acting||room?.solo)return;const previous=room;try{const latest=(await api('/api/rooms/'+code+'?playerId='+pid)).room;if(!acting&&room===previous){room=latest;render()}}catch(e){$('notice').textContent=e.message}}function selected(){return [...document.querySelectorAll('.card.sel')].map(x=>x.dataset.id)}async function act(action){if(acting)return;acting=true;try{room=(await api('/api/rooms/'+code+'/action',{playerId:pid,action,cardIds:selected()})).room;render()}catch(e){$('notice').textContent=e.message}finally{acting=false}}
+$('solo').onclick=()=>createRoom(true);$('create').onclick=()=>createRoom(false);async function createRoom(solo){try{const d=await api('/api/rooms',{solo,name:$('name').value.trim()});code=d.room.code;pid=d.playerId;room=d.room;render()}catch(e){alert(e.message)}}$('join').onclick=async()=>{try{const d=await api('/api/rooms/'+$('code').value.trim().toUpperCase()+'/join',{name:$('name').value.trim()});code=d.room.code;pid=d.playerId;room=d.room;render()}catch(e){alert(e.message)}};$('play').onclick=()=>act('play');$('pass').onclick=()=>act('pass');$('start').onclick=()=>act('start');$('next').onclick=()=>act('next');function updateName(){const empty=!$('name').value.trim();for(const id of ['solo','create','join'])$(id).disabled=empty;show('nameHint',empty)}$('name').addEventListener('input',updateName);updateName();setInterval(refresh,750);
 </script></body></html>`;
 const ok=(x)=>new Response(JSON.stringify(x),{headers:{'content-type':'application/json; charset=utf-8'}});const err=(m,s=400)=>new Response(JSON.stringify({error:m}),{status:s,headers:{'content-type':'application/json'}});const id=()=>crypto.randomUUID();const code=()=>Math.random().toString(36).slice(2,8).toUpperCase();
 function deck(){return RANKS.flatMap(r=>suits.map(s=>({id:r+'-'+s,rank:r,suit:s})))}function shuffle(a){for(let i=a.length-1;i;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a}
@@ -95,7 +95,7 @@ async function fetcher(request) {
     if (created.solo) {
       for (let seat = 1; seat < 4; seat += 1) created.players.push(makePlayer('电脑 ' + seat, seat));
       deal(created);
-      scheduleComputer(created);
+      runComputers(created);
     }
     rooms.set(roomCode, created);
     return ok({ room: view(created, host), playerId: host.id });
@@ -110,7 +110,7 @@ async function fetcher(request) {
   if (!current) return err('无权操作', 403);
   const response = applyAction(room, current, body);
   if (!room.solo || !response.ok) return response;
-  scheduleComputer(room);
+  runComputers(room);
   return ok({ room: view(room, current) });
 }
 
@@ -129,17 +129,14 @@ function deal(room) {
     turnSeat: room.players.findIndex(p => p.hand.some(card => card.id === '3-♠')) });
 }
 
-function scheduleComputer(room) {
-  if (room.phase !== 'playing' || room.turnSeat === 0 || room.computerTimer) return;
-  room.computerTimer = setTimeout(() => {
-    room.computerTimer = null;
+function runComputers(room) {
+  while (room.phase === 'playing' && room.turnSeat !== 0) {
     const computer = room.players[room.turnSeat];
     const play = chooseComputerPlay(computer.hand, room.lastPlay?.pattern, room.requiredLeadCard);
     const action = play ? { action: 'play', cardIds: play.cards.map(card => card.id) } : { action: 'pass' };
     const response = applyAction(room, computer, action);
-    if (response.ok) scheduleComputer(room);
-  }, 500);
-  room.computerTimer.unref?.();
+    if (!response.ok) throw new Error('电脑出牌未能推进牌局');
+  }
 }
 
 function applyAction(room, current, body) {
